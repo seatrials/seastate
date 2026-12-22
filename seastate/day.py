@@ -53,12 +53,17 @@ class Day:
         self.weather, self.coupled = weather, bool(coupled)
         self.conditions: Conditions = make_conditions(None if weather == "random" else weather)
         self.process: Optional[WeatherProcess] = None       # how the day drifts; None = it does not
+        self._set: Optional[Conditions] = None              # a fixed sky from set_weather, kept at resets
+        self._squall_coupled = False                        # coupled only by trigger_squall, until the reset
         self._sea = {k: getattr(self.waves, k) for k in _SEA_SETTINGS if hasattr(self.waves, k)}
         self.rng: Optional[np.random.Generator] = None
 
     def reset(self, rng: np.random.Generator) -> None:
-        """A new day. Draws from ``rng`` for the wind, the sea and the current, in that order, whatever the weather."""
+        """A new day, from the weather asked for and not from where the last one ended. Draws from ``rng`` for
+        the wind, the sea and the current, in that order, whatever the weather."""
         self.rng = rng
+        if self._squall_coupled:
+            self.coupled = self._squall_coupled = False
         self.wind.reset(rng)
         for k, v in self._sea.items():
             setattr(self.waves, k, v)
@@ -72,6 +77,8 @@ class Day:
                 if sea["swell_hs"] > 0 and self._sea.get("swell_hs", 0.0) == 0.0:
                     self.waves.swell_hs, self.waves.swell_tp = sea["swell_hs"], sea["swell_tp"]
                     self.waves.swell_direction = float(self.wind.base_direction) + math.pi + sea["swell_offset"]
+        else:
+            self.conditions = self._set or make_conditions(self.weather)
         self.waves.reset(rng, self.wind)
         if self.coupled:
             if self.process is None:
@@ -125,18 +132,20 @@ class Day:
     def set_weather(self, weather, t: float = 0.0) -> None:
         """Change the sky: a preset name, :class:`Conditions` or None (fixed from then on), or ``"random"``
         (a new drifting day). ``t`` is the time in the episode, so that each change is a different day. The
-        mean wind and the sea's size stay as they are."""
+        mean wind and the sea's size stay as they are. A fixed sky is kept at resets, unless the days are random."""
         self.process = None
         if weather == "random":
             self._draw(_stream(self.rng, int(t * 1000), RANDOM_DAY))
         else:
-            self.conditions = make_conditions(weather)
+            self.conditions = self._set = make_conditions(weather)
         if self.coupled:
             self.waves.set_rain(self.conditions.rain)
 
     def trigger_squall(self, duration: float = 120.0, peak: float = 0.85, shift_deg: float = 15.0, t: float = 0.0) -> None:
-        """Send a squall through now: dark cloud, rain, a gust front, stronger wind and a shift. Couples the day."""
-        self.coupled = True
+        """Send a squall through now: dark cloud, rain, a gust front, stronger wind and a shift. Couples the
+        day until the next reset."""
+        if not self.coupled:
+            self.coupled = self._squall_coupled = True
         if self.process is None:
             self.process = WeatherProcess(self.conditions, _stream(self.rng, int(t * 1000), SQUALL))
         self.process.trigger_squall(duration=duration, peak=peak, shift_deg=shift_deg)

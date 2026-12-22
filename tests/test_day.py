@@ -40,12 +40,30 @@ def test_same_seed_same_day(weather):
     assert np.array_equal(a, b) and not np.array_equal(a, c)
 
 
-def test_one_day_object_can_be_reset():
-    d = day("random", 3)
+@pytest.mark.parametrize("weather", ["random", "overcast", "night", None])
+def test_a_reset_starts_afresh(weather):
+    """sailrl#91: a named day used to start where the last one had drifted to."""
+    d = day(weather, 3)
     first = run(d, 60)
-    run(d, 60)
+    run(d, 600)
     d.reset(np.random.default_rng(3))
     assert np.array_equal(first, run(d, 60))
+
+
+def test_a_squall_couples_only_its_own_day():
+    d = day("clear", coupled=False)
+    d.trigger_squall()
+    assert d.coupled
+    d.reset(np.random.default_rng(0))
+    assert not d.coupled and d.process is None
+
+
+def test_a_sky_that_was_set_is_kept_at_resets():
+    d = day("clear")
+    d.set_weather("fog")
+    run(d, 10)
+    d.reset(np.random.default_rng(1))
+    assert d.conditions == PRESETS["fog"]
 
 
 def test_the_weather_does_not_disturb_the_episode():
