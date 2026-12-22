@@ -125,3 +125,70 @@ def test_cloud_texture_is_uniform_and_tileable():
     # wraps: sampling one texture period apart gives the same value
     u, v = np.random.default_rng(0).random((2, 50))
     assert np.allclose(W.sample_clouds(u, v), W.sample_clouds(u + 1.0, v - 2.0), atol=1e-5)
+
+
+# ----------------------------------------------------------------------------- the sun, and what a view is drawn with
+def test_the_sun_is_where_it_should_be():
+    el, az = W.solar_position(12.0, 45.0, 0.0)                  # an equinox noon: 45 deg up, in the south
+    assert el == pytest.approx(45.0) and az == pytest.approx(270.0)
+    assert W.solar_position(6.0, 45.0, 0.0) == pytest.approx((0.0, 0.0), abs=1e-6)          # rises in the east
+    assert W.solar_position(18.0, 45.0, 0.0) == pytest.approx((0.0, 180.0), abs=1e-6)       # sets in the west
+    assert W.solar_position(12.0, 45.0, 23.0)[0] > el > W.solar_position(12.0, 45.0, -23.0)[0]
+
+
+def test_describe():
+    assert W.PRESETS["fog"].describe() == "fog"
+    c = W.Conditions("random", sun_elevation=30.0, cloud_cover=0.9, cloud_darkness=0.7, visibility=2500.0, rain=0.5)
+    assert c.describe() == "sun +30° cloud 90% dark vis 2.5km rain 0.5"
+
+
+def test_cloud_shadows_need_sun_and_broken_cloud():
+    x, y = np.meshgrid(np.linspace(-3000, 3000, 60), np.linspace(-3000, 3000, 60))
+    broken = W.cloud_shadow(x, y, W.PRESETS["clear"].replace(cloud_cover=0.5).palette())
+    assert 0.55 <= broken.min() < 0.85 and broken.max() == 1.0
+    for name in ("clear", "overcast", "night"):
+        assert np.all(W.cloud_shadow(x, y, W.PRESETS[name].palette()) == 1.0)
+
+
+def test_more_cover_means_more_cloud_overhead():
+    u, v = np.random.default_rng(0).random((2, 4000))
+    opacity = [W.cloud_alpha_shade(W.sample_clouds(u, v), np.ones(4000), cover)[0].mean() for cover in (0.0, 0.3, 0.6, 1.0)]
+    assert opacity[0] < 0.01 and opacity == sorted(opacity) and opacity[-1] > 0.7
+    assert W.cloud_alpha_shade(np.ones(1), np.zeros(1), 1.0)[0][0] == 0.0        # they fade out at the horizon
+
+
+def test_the_sky_and_the_shadows_show_the_same_clouds():
+    """Looking along a ray at the deck and standing under that spot must find the same cloud."""
+    x, y = np.random.default_rng(0).uniform(-2000, 2000, (2, 30))
+    u, v = W.cloud_coords(np.zeros(30), np.zeros(30), np.ones(30), (x, y), (0.3, 0.6))
+    k = W.CLOUD_SCALE / W.CLOUD_HEIGHT
+    assert np.allclose(u, x * k + 0.3) and np.allclose(v, y * k + 0.6)
+
+
+def test_puffs_have_clouds_above_them():
+    class Wind:
+        puff_xy, puff_r, puff_a = np.array([[0.0, 500.0], [0.0, -500.0]]), np.array([120.0, 120.0]), np.array([0.4, -0.3])
+
+    dx, dy, dz = np.zeros(2), np.array([0.74, -0.74]), np.array([0.67, 0.67])
+    puff, lull = W.puff_cloud_bonus(dx, dy, dz, (0.0, 0.0), Wind())
+    assert puff > 0.3 and lull < 0.01
+    assert not W.puff_cloud_bonus(dx, dy, dz, (0.0, 0.0), object()).any()
+
+
+def test_rain_slants_with_the_wind_across_the_view():
+    right, up = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)                # looking north
+    slant = lambda *wind, **kw: W.rain_slant(wind, right, up, **kw)  # noqa: E731
+    assert slant(0.0, 0.0) == slant(0.0, -10.0) == 0.0
+    assert 0.0 < slant(4.0, 0.0) < slant(9.0, 0.0) and slant(-4.0, 0.0) == -slant(4.0, 0.0)
+    assert slant(4.0, 0.0, cam_vel=(4.0, 0.0)) == 0.0           # it falls straight for someone moving with the air
+    assert slant(100.0, 0.0) == 1.8
+
+
+def test_rain_on_the_view():
+    img = np.full((H, Wd, 3), 60, dtype=np.uint8)
+    assert W.add_rain(img, 0.0, 0.0) is img
+    light, heavy = W.add_rain(img, 1.0, 0.3), W.add_rain(img, 1.0, 1.0)
+    assert light.shape == img.shape and light.dtype == np.uint8 and np.all(img == 60)
+    changed = [np.mean(np.abs(a.astype(int) - 60) > 8) for a in (light, heavy)]
+    assert 0 < changed[0] < changed[1]
+    assert np.array_equal(heavy, W.add_rain(img, 1.0, 1.0)) and not np.array_equal(heavy, W.add_rain(img, 1.1, 1.0))

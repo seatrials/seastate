@@ -117,3 +117,21 @@ def test_rain_damps_short_waves_and_whitecaps_rise_with_wind():
     xs, ys = np.meshgrid(np.linspace(-50, 50, 41), np.linspace(-50, 50, 41))
     assert float(sea.breaking_mask(xs, ys, wind_speed=4.0).max()) == 0.0
     assert float(sea.breaking_mask(xs, ys, wind_speed=12.0).max()) > 0.0
+
+
+def test_deep_water_waves():
+    """omega^2 = g k, and the surface rises and falls as fast as its vertical velocity says."""
+    sea = SpectralSea(hs=0.6, tp=3.5, swell_hs=0.5)
+    sea.reset(np.random.default_rng(0))
+    c = sea.components
+    assert np.allclose(c.omega**2, 9.81 * c.k) and np.allclose(c.phase_speed, 9.81 / c.omega)
+    x, y, h = np.array([3.0, -20.0]), np.array([5.0, 60.0]), 1e-4
+    w, before = sea.sample(x, y).w, sea.elevation(x, y)
+    sea.advance(h)
+    assert np.allclose((sea.elevation(x, y) - before) / h, w, atol=1e-3)
+
+
+def test_swell_without_a_wind_sea():
+    sea = SpectralSea(hs=0.0, tp=3.0, swell_hs=1.0)
+    assert sea.significant_height == pytest.approx(1.0)
+    assert 4 * math.sqrt(np.sum(sea.components.amplitude**2) / 2) == pytest.approx(1.0)

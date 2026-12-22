@@ -57,6 +57,15 @@ KOSCHMIEDER = 3.912  # visibility = 3.912 / extinction (2 % contrast threshold)
 REF_VISIBILITY = 5477.0  # haze e-folding 1400 m: the cameras' original haze
 CLOUD_HEIGHT = 1500.0  # m, for parallax and drift
 CLOUD_SCALE = 0.16  # cloud texture units per (horizontal distance / cloud height)
+RAIN_VISIBILITY = 1750.0  # m, in rain of intensity 1 and otherwise clear air (about 20 mm/h)
+RAIN_COVER = 0.85  # rain falls from at least this much cloud
+RAIN_LAG = 0.1  # the wind of a shower leads its rain by this fraction of its length
+
+
+def rain_extinction(rain: float) -> float:
+    """How much rain of intensity 0..1 dims the view, as an extinction coefficient (1/m). It grows with
+    the 0.63 power of the rain rate (Atlas 1953)."""
+    return KOSCHMIEDER / RAIN_VISIBILITY * max(rain, 0.0) ** 0.63
 
 
 def _smooth(e0: float, e1: float, x: float) -> float:
@@ -248,7 +257,8 @@ def sample_conditions(rng: np.random.Generator, wind_speed: Optional[float] = No
     vis = 10 ** log_vis
     # fog belongs to light air and settled days
     calm = 1.0 if wind_speed is None else _smooth(7.0, 3.0, wind_speed)
-    if rng.random() < 0.08 * calm * (1.0 - s):
+    fog = rng.random() < 0.08 * calm * (1.0 - s)
+    if fog:
         vis = float(rng.uniform(200.0, 900.0))
         cover = max(cover, 0.8)
         dark = min(dark, 0.3)
@@ -259,6 +269,8 @@ def sample_conditions(rng: np.random.Generator, wind_speed: Optional[float] = No
         dark = max(dark, 0.45 + 0.5 * rain)
         cover = max(cover, 0.85)
         vis = min(vis, 3500.0 / (0.4 + 1.6 * rain))
+    elif not fog:
+        vis *= 10 ** (0.6 * s ** 2)         # most of a stormy day's murk is its rain: between showers you see further
     return Conditions(
         name="random", sun_elevation=float(el), sun_azimuth=float(az), cloud_cover=cover,
         cloud_darkness=float(min(dark, 1.0)), visibility=float(np.clip(vis, 150.0, 40000.0)), rain=rain,
@@ -304,7 +316,8 @@ class WeatherProcess:
     """Lets a day drift during a race, around the values it was drawn with: cloud cover, darkness and
     visibility wander (Ornstein-Uhlenbeck, a few minutes' memory), showers come and go on unsettled
     days, the clouds drift with the wind, the sun moves (15 deg an hour along its arc, approximated
-    as straight up or down). ``step(dt, wind_velocity)`` returns the new :class:`Conditions`."""
+    as straight up or down). A shower's wind comes a little before its rain, and rain always has cloud
+    above it and shortens the view. ``step(dt, wind_velocity)`` returns the new :class:`Conditions`."""
 
     TAU = 240.0  # s
 
@@ -363,16 +376,25 @@ class WeatherProcess:
             self.shower_left -= dt
             ph = 1.0 - self.shower_left / self.shower_len
             self.shower = self.shower_peak * math.sin(math.pi * min(max(ph, 0.0), 1.0))
+            wet = min(max((ph - RAIN_LAG) / (1.0 - RAIN_LAG), 0.0), 1.0)
+            shower_rain = self.shower_peak * math.sin(math.pi * wet)
         else:
-            self.shower = 0.0
+            self.shower = shower_rain = 0.0
             self.squall_shift_rad = 0.0
         cover = float(np.clip(b.cloud_cover + self.cover_z + 0.5 * self.shower, 0.0, 1.0))
         dark = float(np.clip(b.cloud_darkness + self.dark_z + 0.4 * self.shower, 0.0, 1.0))
-        rain = float(np.clip(b.rain * (1.0 + self.dark_z) + self.shower, 0.0, 1.0))
-        vis = b.visibility * math.exp(self.vis_z) / (1.0 + 2.0 * self.shower)
-        # clouds move with the wind aloft (a bit faster than at the surface)
+        rain = float(np.clip(b.rain * (1.0 + self.dark_z) + shower_rain, 0.0, 1.0))
+        # rain needs cloud: the deck closes over and darkens as the rain sets in
+        wet = _smooth(0.0, 0.1, rain)
+        cover = max(cover, RAIN_COVER * wet)
+        dark = max(dark, (0.35 + 0.5 * rain) * wet)
+        # the day's own visibility already includes the rain it was drawn with
+        ext = KOSCHMIEDER / (b.visibility * math.exp(self.vis_z))
+        vis = KOSCHMIEDER / (ext + max(0.0, rain_extinction(rain) - rain_extinction(b.rain)))
+        # clouds move with the wind aloft (a bit faster than at the surface). The offset is added to the
+        # position being looked up, so the clouds move the opposite way to it
         u, v = wind_velocity
-        self.offset += np.array([u, v]) * 1.5 * dt / CLOUD_HEIGHT * CLOUD_SCALE
+        self.offset -= np.array([u, v]) * 1.5 * dt / CLOUD_HEIGHT * CLOUD_SCALE
         # a day does not drift into the night, and a night is not lifted into dusk (sailrl#89)
         el = max(self.c.sun_elevation + self.sun_rate * dt, min(-6.0, b.sun_elevation))
         self.c = b.replace(cloud_cover=cover, cloud_darkness=dark, rain=rain, visibility=float(vis),

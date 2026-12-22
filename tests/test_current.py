@@ -46,3 +46,36 @@ def test_callable_current_and_factory_validation():
     assert isinstance(u2, UniformCurrent)
     with pytest.raises(ValueError):
         make_current("gulf_stream")
+
+
+def test_no_current_and_uniform_current():
+    still = make_current(None)
+    u, v = still.velocity(np.zeros((2, 3)), 0.0)
+    assert u.shape == v.shape == (2, 3) and not u.any() and not v.any()
+
+    c = make_current("uniform", speed=0.5, direction=math.pi / 2)       # it goes north
+    c.reset(np.random.default_rng(0))
+    u, v = c.velocity(np.zeros(4), np.arange(4.0))
+    assert np.allclose(u, 0.0) and np.allclose(v, 0.5) and np.allclose(c.speed(0.0, 0.0), 0.5)
+
+    drawn = make_current("uniform", speed_range=(0.2, 0.4))
+    speeds = []
+    for seed in range(20):
+        drawn.reset(np.random.default_rng(seed))
+        speeds.append(float(drawn.speed(0.0, 0.0)))
+    assert 0.2 <= min(speeds) < max(speeds) <= 0.4
+
+
+def test_a_tide_carries_nothing_away_over_a_whole_period():
+    tide = TidalCurrent(max_speed=1.2, direction=0.8, phase=0.3)
+    tide.reset(np.random.default_rng(0))
+    n = 500
+    drift = np.zeros(2)
+    for _ in range(n):
+        drift += tide.velocity(0.0, 0.0)
+        tide.advance(tide.period / n)
+    assert np.allclose(drift / n, 0.0, atol=1e-9)
+    assert tide.period == pytest.approx(12.42 * 3600)                   # the principal lunar tide
+    # shear never turns the stream round, however far across it you go
+    sheared = TidalCurrent(max_speed=1.0, direction=0.0, phase=math.pi / 2, shear=0.01)
+    assert np.all(sheared.velocity(np.zeros(50), np.linspace(-1000, 1000, 50))[0] >= 0.0)

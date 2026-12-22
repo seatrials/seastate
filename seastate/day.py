@@ -107,11 +107,16 @@ class Day:
         if self.coupled:
             self.waves.set_rain(self.conditions.rain)
             if self.process.squall_just_started:
-                self._gust_front(self.process.shower_peak, math.degrees(self.process.squall_shift_rad))
+                self._gust_front(self.process.shower_peak, math.degrees(self.process.squall_shift_rad),
+                                 self.process.shower_len)
 
-    def _gust_front(self, peak: float, veer_deg: float) -> None:
+    def _gust_front(self, peak: float, veer_deg: float, duration: float) -> None:
+        """The cold air spreading out ahead of the rain. It runs at its own speed, 10 to 25 m/s, however light
+        the wind it runs into, and reaches the middle of the course in the first part of the shower."""
         if hasattr(self.wind, "add_gust_front"):
-            self.wind.add_gust_front(strength=0.45 * peak, veer_deg=veer_deg)
+            base = max(float(self.wind.base_speed), 0.5)
+            speed = min(max(getattr(self.wind, "area_radius", 450.0) / (0.25 * duration), 10.0), 25.0)
+            self.wind.add_gust_front(strength=0.45 * peak, veer_deg=veer_deg, speed_factor=max(speed / base, 0.9))
 
     def wind_at(self, x, y):
         """Air velocity (east, north) in m/s, with the gust and the shift of any shower overhead."""
@@ -149,4 +154,4 @@ class Day:
         if self.process is None:
             self.process = WeatherProcess(self.conditions, _stream(self.rng, int(t * 1000), SQUALL))
         self.process.trigger_squall(duration=duration, peak=peak, shift_deg=shift_deg)
-        self._gust_front(peak, shift_deg)
+        self._gust_front(peak, shift_deg, self.process.shower_len)

@@ -32,6 +32,7 @@ from typing import Optional
 import numpy as np
 
 G = 9.81
+MAX_STEEPNESS = 1.0 / 15.0  # Hs over the peak wavelength: steeper seas break (DNV-RP-C205, Tp <= 8 s)
 
 
 @dataclass
@@ -95,10 +96,9 @@ class WaveModel:
 
 
 def whitecap_coverage(wind_speed: float) -> float:
-    """Empirical open-water whitecap area fraction (Monahan & O'Muircheartaigh; sailrl#32).
-    Near zero below ~12 kn (6 m/s), rising steeply above ~15 kn (7.7 m/s)."""
-    u = max(0.0, float(wind_speed) - 3.5)
-    return float(min(0.25, 2.95e-6 * (u ** 3.52)))
+    """Empirical open-water whitecap area fraction for the wind at 10 m (Monahan & O'Muircheartaigh 1980;
+    sailrl#32): 0.2 % at 12 kn (6 m/s), 1 % at 20 kn, 4 % at 30 kn."""
+    return float(min(0.25, 2.95e-6 * max(0.0, float(wind_speed)) ** 3.52))
 
 
 def whitecap_intensity(wind_speed: float) -> float:
@@ -229,7 +229,7 @@ class SpectralSea(WaveModel):
         )
         self._base_amp = self._comp.amplitude.copy()
         self._rain = 0.0
-        if self.swell_hs > 0 and hs > 0:
+        if self.swell_hs > 0:
             self.significant_height = math.hypot(hs, self.swell_hs)
 
     @property
@@ -264,10 +264,12 @@ class SpectralSea(WaveModel):
     def rescale_to_wind(self, wind) -> None:
         """The wind changed: grow or shrink the wind sea to the new wind's height. Phases, directions
         and frequencies are kept so the surface changes smoothly (an approximation: a real sea also
-        lengthens its period, and takes time to build). Swell and a fixed ``hs`` are left alone."""
+        lengthens its period, and takes time to build). As the waves keep their length, they only grow until
+        they would break. Swell and a fixed ``hs`` are left alone."""
         if self.hs_in is not None or self._comp is None or self.significant_height <= 0:
             return
         hs_new, _ = wind_sea(getattr(wind, "base_speed", 5.0), self.fetch)
+        hs_new = min(hs_new, MAX_STEEPNESS * G * self.peak_period**2 / (2 * math.pi))
         n_swell = 3 if self.swell_hs > 0 else 0
         n_sea = len(self._comp.amplitude) - n_swell
         hs_sea = math.sqrt(max(self.significant_height**2 - self.swell_hs**2, 1e-12)) if n_swell else self.significant_height

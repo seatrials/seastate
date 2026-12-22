@@ -397,3 +397,46 @@ def test_validate_grid_wind_npz_catches_errors():
     # Wrong shape
     with pytest.raises(ValueError, match="must have shape"):
         validate_grid_wind_npz(dict(good, u=np.ones((2, 3, 2))))
+
+
+# --------------------------------------------------------------------------- optional packages (the cfd extra)
+def test_hdf5_snapshots(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    points = np.array([[0, 0, 10], [10, 0, 10], [0, 10, 10], [10, 10, 10]], float)
+    vel = np.array([[1, -5, 0], [2, -5, 0], [1, -6, 0], [2, -6, 0]], float)
+    packed, flat = tmp_path / "run.h5", tmp_path / "flat.hdf5"
+    with h5py.File(packed, "w") as h:
+        h["mesh/cell_centres"], h["fields/UMean"], h["fields/p"] = points, vel, np.zeros(4)
+    with h5py.File(flat, "w") as h:
+        h["points"], h["U"] = points, vel
+    for path in (packed, flat):
+        (snap,) = read_cfd_snapshot(path)
+        assert np.allclose(snap.x, points[:, 0]) and np.allclose(snap.z, 10.0)
+        assert np.allclose(snap.u, vel[:, 0]) and np.allclose(snap.v, vel[:, 1])
+    with h5py.File(tmp_path / "no_velocity.h5", "w") as h:
+        h["mesh/cell_centres"], h["fields/p"] = points, np.zeros(4)
+    with pytest.raises(ValueError, match="no velocity field"):
+        read_cfd_snapshot(tmp_path / "no_velocity.h5")
+
+
+def test_scattered_points_are_interpolated_linearly():
+    pytest.importorskip("scipy")
+    x, y = np.random.default_rng(0).uniform(-100.0, 100.0, (2, 300))
+    x, y = np.append(x, [-100, 100, -100, 100]), np.append(y, [-100, -100, 100, 100])
+    snap = VelocitySnapshot(x=x, y=y, u=2.0 + 0.01 * x, v=-5.0 + 0.02 * y)
+    gx, gy, u, v = resample_to_grid(snap, nx=9, ny=7, method="linear")
+    assert np.allclose(u, 2.0 + 0.01 * gx[None, :]) and np.allclose(v, -5.0 + 0.02 * gy[:, None])
+
+
+def test_the_example_scene_is_a_wind(tmp_path):
+    from seastate.cfd_wind import generate_example_cfd_npz
+
+    path = tmp_path / "example.npz"
+    generate_example_cfd_npz(path, nx=20, ny=22, duration=20.0)
+    info = validate_grid_wind_npz(path)
+    assert (info["nx"], info["ny"], info["nt"]) == (20, 22, 3)
+    g = GridWind(path=str(path), random_start=False)
+    assert g.base_speed == pytest.approx(6.2, rel=0.1) and np.degrees(g.base_direction) == pytest.approx(90.0, abs=5.0)
+    g.reset(np.random.default_rng(0))
+    s = g.speed(np.linspace(-250, 250, 30), np.linspace(-100, 400, 30))
+    assert s.std() > 0.2 and s.min() > 0.0

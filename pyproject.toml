@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seastate"
-version = "0.1.1"
+version = "0.2.0"
 description = "The wind, sea, current and sky shared by the seatrials environments"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["numpy", "pillow"]
+dependencies = ["numpy>=2.0", "pillow"]
 
 [project.optional-dependencies]
 cfd = ["scipy", "h5py"]          # scattered and HDF5 fields, for converting CFD wind
-dev = ["pytest", "ruff"]
+dev = ["pytest", "pytest-cov", "ruff"]
 
 [tool.setuptools.packages.find]
 include = ["seastate*"]

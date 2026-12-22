@@ -3,16 +3,35 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check --select F,E9 .
   test:
+    name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.10", "3.12"]
+        include:
+          # what pyproject.toml promises: the oldest Python and numpy, and none of the optional packages
+          - {name: oldest, python: "3.10", install: '-e .[dev] numpy==2.0.0'}
+          - {name: "3.12", python: "3.12", install: '-e .[dev,cfd]'}
+          - {name: newest, python: "3.14", install: '-e .[dev,cfd]'}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,6 +39,27 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev]"
-      - run: ruff check --select F,E9 .
-      - run: python -m pytest -q
+      - run: pip install ${{ matrix.install }}
+      - run: python -m pytest -q -rs --durations=5 --cov=seastate --cov-report=term --cov-fail-under=85
+  package:
+    # sailrl and pelorus install a commit with pip, not a checkout: the built package must work on its own
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - run: |
+          cd "$RUNNER_TEMP"
+          python - <<'EOF'
+          import numpy as np
+          from seastate import Day
+          day = Day(weather="random", current="tidal")
+          day.reset(np.random.default_rng(0))
+          for _ in range(100):
+              day.advance(0.05)
+              day.step(0.05)
+          print(day.conditions.describe(), day.wind_at(10.0, 200.0))
+          EOF

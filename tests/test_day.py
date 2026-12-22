@@ -183,3 +183,31 @@ def test_wind_at_takes_arrays():
     u, v = d.wind_at(x, y)
     assert u.shape == v.shape == (50,)
     assert d.wind_at(float(x[7]), float(y[7])) == pytest.approx((u[7], v[7]))
+
+
+# from version 0.1.1 (the visibility from 0.2.0, which sees further on dry stormy days): wind speed and direction, wave height and period, swell, current direction, storminess,
+# cloud cover, visibility and sun; then the wind and the sea two minutes later, and the episode's next draw
+GOLDEN = {
+    0: ([6.184808, 1.490437, 0.718397, 3.513749, 0.476646, -1.177496, 0.653743, 0.700708, 10011.992993, 28.25031],
+        [-0.717348, -6.143036, 0.025672, 0.88849]),
+    7: ([6.125477, 1.70945, 0.453386, 3.146983, 0.0, -2.934097, 0.59056, 0.8303, 6630.410408, 62.160379],
+        [0.068234, -6.255447, 0.044066, 0.707721]),
+}
+
+
+@pytest.mark.parametrize("seed", GOLDEN)
+def test_a_seed_still_gives_the_day_it_always_gave(seed):
+    """Seeded races and benchmark numbers depend on this. If it fails, the order or number of random draws changed:
+    see AGENTS.md before you update the numbers."""
+    rng = np.random.default_rng(seed)
+    d = Day(weather="random", current="tidal")
+    d.reset(rng)
+    c = d.conditions
+    start = [d.wind.base_speed, d.wind.base_direction, d.waves.significant_height, d.waves.peak_period, d.waves.swell_hs,
+             d.current.cur_direction, c.storminess, c.cloud_cover, c.visibility, c.sun_elevation]
+    for _ in range(120):
+        d.advance(1.0)
+        d.step(1.0)
+    later = [*d.wind.velocity(10.0, 200.0), d.waves.elevation(5.0, 5.0), rng.random()]
+    assert start == pytest.approx(GOLDEN[seed][0], rel=1e-5)
+    assert np.array(later, float) == pytest.approx(np.array(GOLDEN[seed][1]), abs=2e-5)

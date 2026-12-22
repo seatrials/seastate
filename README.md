@@ -27,11 +27,16 @@ for _ in range(600):
 
 | | effect |
 |---|---|
-| wind → sea | the waves are sized from the wind and the distance it has blown over |
+| wind → sea | the waves are sized from the wind and the distance it has blown over, and never steeper than waves can be |
+| wind → clouds | they drift downwind, half as fast again as the wind at the surface |
 | wind → sky | windier days tend to be darker, hazier and wetter, with plenty of exceptions |
 | stormy day → sea, wind | a bigger, older sea, often with a swell; stronger puffs |
+| cloud → rain | rain falls only from a dark, nearly full cover |
+| rain → visibility | the harder it rains, the less far you see |
 | rain → sea | flattens the short waves |
-| squall → everything | dark cloud, rain, a gust front, stronger wind and a shift |
+| squall → everything | dark cloud, a gust front, stronger wind and a shift, and then the rain |
+
+`tests/test_couplings.py` checks each of these, against published relations where there is one.
 
 With `coupled=False` the sky does not affect the wind, and rain does not affect the sea.
 
