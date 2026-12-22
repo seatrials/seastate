@@ -1,0 +1,17 @@
+# AGENTS.md: notes for the next coding agent
+
+Read `README.md` first.
+
+- **Two environments depend on this.** sailrl and pelorus pin a commit. After a change here, move both pins and run both
+  test suites, or say plainly which one you left behind. Installing both in one environment needs the same pin.
+- **Same seed, same day.** Changing the order or number of random draws changes every seeded race and passage, and agents'
+  benchmark numbers with them. If you must, say so in the commit.
+- **The weather never uses up the episode's randomness.** Sky draws come from their own streams (`day._stream`).
+- **No boats.** What the wind and sea do to a boat belongs in the environment. The wind shadow and wakes of boats are here
+  because they are changes to the wind and the water.
+- **No land.** The lee of an island is pelorus's, which knows where the islands are.
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/python -m pytest -q
+```
