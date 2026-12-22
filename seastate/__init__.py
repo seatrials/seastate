@@ -6,7 +6,7 @@ from .waves import FlatSea, SeaSample, SpectralSea, WaveModel, make_waves
 from .weather import PRESETS, Conditions, WeatherProcess, make_conditions, sample_conditions
 from .wind import AnalyticalWind, GridWind, NeuralWind, WindModel, make_wind
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "PRESETS", "AnalyticalWind", "CallableCurrent", "Conditions", "CurrentModel", "Day", "FlatSea", "GridWind",

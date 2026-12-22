@@ -4,6 +4,8 @@ Read `README.md` first.
 
 - **Two environments depend on this.** sailrl and pelorus pin a commit. After a change here, move both pins and run both
   test suites, or say plainly which one you left behind. Installing both in one environment needs the same pin.
+- **Raise the version with every change.** Otherwise `pip install -e .` in an environment whose pin has moved keeps the old
+  seastate it already has. The version is in `pyproject.toml` and `seastate/__init__.py`.
 - **Same seed, same day.** Changing the order or number of random draws changes every seeded race and passage, and agents'
   benchmark numbers with them. If you must, say so in the commit.
 - **The weather never uses up the episode's randomness.** Sky draws come from their own streams (`day._stream`).
